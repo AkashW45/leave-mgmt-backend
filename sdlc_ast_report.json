@@ -1,0 +1,127 @@
+{
+  "ast_ran": true,
+  "files_analyzed": [
+    "main.py",
+    "app\\database.py",
+    "app\\models.py",
+    "app\\routes.py"
+  ],
+  "total_files_read": 4,
+  "summary": {
+    "main.py": {
+      "classes": [],
+      "functions": [],
+      "imports": [
+        "from fastapi import ['FastAPI']",
+        "from fastapi.middleware.cors import ['CORSMiddleware']",
+        "from app.routes import ['leave_router']"
+      ],
+      "routes": []
+    },
+    "app\\database.py": {
+      "classes": [],
+      "functions": [],
+      "imports": [],
+      "routes": []
+    },
+    "app\\models.py": {
+      "classes": [
+        {
+          "name": "LeaveRequest",
+          "methods": [],
+          "line": 3
+        },
+        {
+          "name": "LeaveStatus",
+          "methods": [],
+          "line": 10
+        }
+      ],
+      "functions": [],
+      "imports": [
+        "from pydantic import ['BaseModel']"
+      ],
+      "routes": []
+    },
+    "app\\routes.py": {
+      "classes": [],
+      "functions": [
+        {
+          "name": "get_all_leaves",
+          "args": [],
+          "line": 8,
+          "decorators": [
+            "leave_router.get('/leaves')"
+          ]
+        },
+        {
+          "name": "submit_leave",
+          "args": [
+            "request"
+          ],
+          "line": 12,
+          "decorators": [
+            "leave_router.post('/leaves')"
+          ]
+        },
+        {
+          "name": "approve_leave",
+          "args": [
+            "leave_id"
+          ],
+          "line": 26,
+          "decorators": [
+            "leave_router.put('/leaves/{leave_id}/approve')"
+          ]
+        },
+        {
+          "name": "reject_leave",
+          "args": [
+            "leave_id"
+          ],
+          "line": 33,
+          "decorators": [
+            "leave_router.put('/leaves/{leave_id}/reject')"
+          ]
+        },
+        {
+          "name": "get_leave",
+          "args": [
+            "leave_id"
+          ],
+          "line": 40,
+          "decorators": [
+            "leave_router.get('/leaves/{leave_id}')"
+          ]
+        }
+      ],
+      "imports": [
+        "from fastapi import ['APIRouter']",
+        "from app.models import ['LeaveRequest', 'LeaveStatus']",
+        "from app.database import ['db']"
+      ],
+      "routes": [
+        {
+          "function": "get_all_leaves",
+          "decorator": "leave_router.get('/leaves')"
+        },
+        {
+          "function": "submit_leave",
+          "decorator": "leave_router.post('/leaves')"
+        },
+        {
+          "function": "approve_leave",
+          "decorator": "leave_router.put('/leaves/{leave_id}/approve')"
+        },
+        {
+          "function": "reject_leave",
+          "decorator": "leave_router.put('/leaves/{leave_id}/reject')"
+        },
+        {
+          "function": "get_leave",
+          "decorator": "leave_router.get('/leaves/{leave_id}')"
+        }
+      ]
+    }
+  }
+}
