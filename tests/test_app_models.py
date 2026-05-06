@@ -1,119 +1,104 @@
 import pytest
-from datetime import datetime
+from pydantic import ValidationError
 from app.models import (
-    calculate_leave_days,
-    EmployeeLeaveTracker,
-    LeaveStatus,
     LeaveRequest,
+    LeaveStatus,
+    EmployeeLeaveBalance,
+    LeaveDetailResponse,
 )
 
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
-
-@pytest.fixture(autouse=True)
-def reset_balances():
-    """Ensure a clean balance state before each test.
-
-    EmployeeLeaveTracker stores balances in a class‑level dict, so we clear it
-    before every test to avoid cross‑test contamination.
-    """
-    EmployeeLeaveTracker.reset_balances()
-    yield
-    EmployeeLeaveTracker.reset_balances()
-
-# ---------------------------------------------------------------------------
-# Tests for calculate_leave_days
-# ---------------------------------------------------------------------------
-
-def test_calculate_leave_days_various_cases():
-    # Normal range (inclusive): 2023-01-01 to 2023-01-05 => 5 days
-    assert calculate_leave_days("2023-01-01", "2023-01-05") == 5
-
-    # Same start and end date => 1 day
-    assert calculate_leave_days("2023-02-14", "2023-02-14") == 1
-
-    # End date before start date – function should guard against negative
-    # delta and return 0
-    assert calculate_leave_days("2023-03-10", "2023-03-05") == 0
-
-    # Leap year handling – 2024-02-28 to 2024-03-01 => 3 days
-    assert calculate_leave_days("2024-02-28", "2024-03-01") == 3
-
-# ---------------------------------------------------------------------------
-# Tests for EmployeeLeaveTracker – balance handling
-# ---------------------------------------------------------------------------
-
-def test_employee_leave_tracker_initial_balance():
-    # Employee not yet tracked should receive the default annual quota (20)
-    assert EmployeeLeaveTracker.get_balance("alice") == 20
-
-    # After a successful deduction, balance reflects the change
-    assert EmployeeLeaveTracker.deduct_balance("alice", 5) is True
-    assert EmployeeLeaveTracker.get_balance("alice") == 15
-
-def test_employee_leave_tracker_successful_deduction():
-    # Set up a known balance by deducting a small amount first
-    EmployeeLeaveTracker.deduct_balance("bob", 3)  # 20 -> 17
-    # Now deduct another 7 days, which should succeed
-    result = EmployeeLeaveTracker.deduct_balance("bob", 7)
-    assert result is True
-    assert EmployeeLeaveTracker.get_balance("bob") == 10
-
-def test_employee_leave_tracker_insufficient_balance():
-    # Reduce balance to a low value
-    EmployeeLeaveTracker.deduct_balance("carol", 18)  # 20 -> 2
-    # Attempt to deduct more than remaining balance
-    result = EmployeeLeaveTracker.deduct_balance("carol", 5)
-    assert result is False
-    # Balance must stay unchanged (still 2)
-    assert EmployeeLeaveTracker.get_balance("carol") == 2
-
-def test_employee_leave_tracker_zero_and_negative_deduction():
-    # Zero‑day deduction should be a no‑op but succeed
-    assert EmployeeLeaveTracker.deduct_balance("dave", 0) is True
-    assert EmployeeLeaveTracker.get_balance("dave") == 20
-
-    # Negative days are not meaningful – the implementation treats it as
-    # "days > current" check, which will be False, thus the deduction proceeds.
-    # We assert that the balance is reduced accordingly (20 - (-3) = 23).
-    # This edge case demonstrates the current behaviour; a real system would
-    # likely guard against it, but we document the observed result.
-    assert EmployeeLeaveTracker.deduct_balance("dave", -3) is True
-    assert EmployeeLeaveTracker.get_balance("dave") == 23
-
-# ---------------------------------------------------------------------------
-# Tests for LeaveStatus – new optional field
-# ---------------------------------------------------------------------------
-
-def test_leave_status_balance_field_defaults_and_assignment():
-    # When not provided, balance should be None
-    status = LeaveStatus(leave_id="123", status="PENDING")
-    assert status.balance is None
-
-    # Explicitly set a balance value
-    status_with_balance = LeaveStatus(leave_id="124", status="APPROVED", balance=12)
-    assert status_with_balance.balance == 12
-
-    # Ensure other fields remain untouched
-    assert status_with_balance.leave_id == "124"
-    assert status_with_balance.status == "APPROVED"
-
-# ---------------------------------------------------------------------------
-# Tests for LeaveRequest – unchanged model but exercised for completeness
-# ---------------------------------------------------------------------------
-
-def test_leave_request_model_validation():
-    # Simple creation should succeed – pydantic validates types automatically
-    req = LeaveRequest(
-        employee_name="Eve",
+@pytest.fixture
+def sample_leave_request():
+    """A basic valid LeaveRequest used by multiple tests."""
+    return LeaveRequest(
+        employee_name="John Doe",
         leave_type="annual",
-        start_date="2023-07-01",
-        end_date="2023-07-05",
-        reason="Vacation",
+        start_date="2024-07-01",
+        end_date="2024-07-05",
+        reason="Family vacation",
     )
-    assert req.employee_name == "Eve"
-    assert req.leave_type == "annual"
-    assert req.start_date == "2023-07-01"
-    assert req.end_date == "2023-07-05"
-    assert req.reason == "Vacation"
+
+@pytest.fixture
+def default_employee_balance():
+    """EmployeeLeaveBalance with the default 20‑day entitlement."""
+    return EmployeeLeaveBalance(employee_name="John Doe")
+
+# ---------------------------------------------------------------------------
+# Tests for the newly added EmployeeLeaveBalance model
+# ---------------------------------------------------------------------------
+def test_employee_leave_balance_default(default_employee_balance):
+    """The default annual_balance should be 20 days when not supplied."""
+    assert default_employee_balance.employee_name == "John Doe"
+    assert default_employee_balance.annual_balance == 20
+    # Ensure the schema includes the description we set via Field
+    field_info = EmployeeLeaveBalance.model_fields["annual_balance"].metadata[0]
+    assert field_info.description == "Annual leave entitlement in days"
+
+def test_employee_leave_balance_custom():
+    """A custom balance value should be accepted and stored unchanged."""
+    custom_balance = EmployeeLeaveBalance(employee_name="Jane Smith", annual_balance=15)
+    assert custom_balance.employee_name == "Jane Smith"
+    assert custom_balance.annual_balance == 15
+
+# ---------------------------------------------------------------------------
+# Tests for the modified LeaveStatus model
+# ---------------------------------------------------------------------------
+def test_leave_status_with_remaining_balance():
+    """LeaveStatus should correctly store an optional remaining_balance value."""
+    status = LeaveStatus(leave_id="L123", status="APPROVED", remaining_balance=12)
+    assert status.leave_id == "L123"
+    assert status.status == "APPROVED"
+    assert status.remaining_balance == 12
+
+def test_leave_status_without_remaining_balance():
+    """When remaining_balance is omitted it should be None (the default)."""
+    status = LeaveStatus(leave_id="L124", status="PENDING")
+    assert status.leave_id == "L124"
+    assert status.status == "PENDING"
+    assert status.remaining_balance is None
+
+# ---------------------------------------------------------------------------
+# Tests for the composite LeaveDetailResponse model
+# ---------------------------------------------------------------------------
+def test_leave_detail_response_composition(sample_leave_request, default_employee_balance):
+    """LeaveDetailResponse must correctly embed LeaveRequest, LeaveStatus, and EmployeeLeaveBalance."""
+    status = LeaveStatus(leave_id="L125", status="APPROVED", remaining_balance=18)
+    response = LeaveDetailResponse(
+        leave=sample_leave_request,
+        status=status,
+        balance=default_employee_balance,
+    )
+
+    # Access the nested objects directly
+    assert response.leave == sample_leave_request
+    assert response.status == status
+    assert response.balance == default_employee_balance
+
+    # The dict representation should contain the nested structures as dicts
+    response_dict = response.model_dump()
+    assert isinstance(response_dict["leave"], dict)
+    assert isinstance(response_dict["status"], dict)
+    assert isinstance(response_dict["balance"], dict)
+    assert response_dict["balance"]["annual_balance"] == 20
+
+# ---------------------------------------------------------------------------
+# Edge‑case tests for balance handling (no validation currently in the model)
+# ---------------------------------------------------------------------------
+def test_employee_leave_balance_edge_cases():
+    """Zero and negative balances are technically allowed because the model does not enforce constraints.
+    The test ensures the model accepts these values – business‑logic validation would be elsewhere.
+    """
+    zero_balance = EmployeeLeaveBalance(employee_name="Zero Balance", annual_balance=0)
+    negative_balance = EmployeeLeaveBalance(employee_name="Negative Balance", annual_balance=-5)
+
+    assert zero_balance.annual_balance == 0
+    assert negative_balance.annual_balance == -5
+
+    # Ensure that creating a LeaveStatus with a matching remaining_balance works as expected
+    status_zero = LeaveStatus(leave_id="L126", status="REJECTED", remaining_balance=0)
+    status_negative = LeaveStatus(leave_id="L127", status="REJECTED", remaining_balance=-1)
+    assert status_zero.remaining_balance == 0
+    assert status_negative.remaining_balance == -1
