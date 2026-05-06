@@ -1,104 +1,66 @@
 import pytest
-from pydantic import ValidationError
-from app.models import (
-    LeaveRequest,
-    LeaveStatus,
-    EmployeeLeaveBalance,
-    LeaveDetailResponse,
-)
+from datetime import datetime
+from app.models import LeaveRequest, LeaveStatus
 
-# ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
 @pytest.fixture
-def sample_leave_request():
-    """A basic valid LeaveRequest used by multiple tests."""
+def sample_leave():
+    """A basic 5‑day leave request used by multiple tests."""
     return LeaveRequest(
         employee_name="John Doe",
         leave_type="annual",
-        start_date="2024-07-01",
-        end_date="2024-07-05",
+        start_date="2023-09-01",
+        end_date="2023-09-05",
         reason="Family vacation",
     )
 
-@pytest.fixture
-def default_employee_balance():
-    """EmployeeLeaveBalance with the default 20‑day entitlement."""
-    return EmployeeLeaveBalance(employee_name="John Doe")
-
-# ---------------------------------------------------------------------------
-# Tests for the newly added EmployeeLeaveBalance model
-# ---------------------------------------------------------------------------
-def test_employee_leave_balance_default(default_employee_balance):
-    """The default annual_balance should be 20 days when not supplied."""
-    assert default_employee_balance.employee_name == "John Doe"
-    assert default_employee_balance.annual_balance == 20
-    # Ensure the schema includes the description we set via Field
-    field_info = EmployeeLeaveBalance.model_fields["annual_balance"].metadata[0]
-    assert field_info.description == "Annual leave entitlement in days"
-
-def test_employee_leave_balance_custom():
-    """A custom balance value should be accepted and stored unchanged."""
-    custom_balance = EmployeeLeaveBalance(employee_name="Jane Smith", annual_balance=15)
-    assert custom_balance.employee_name == "Jane Smith"
-    assert custom_balance.annual_balance == 15
-
-# ---------------------------------------------------------------------------
-# Tests for the modified LeaveStatus model
-# ---------------------------------------------------------------------------
-def test_leave_status_with_remaining_balance():
-    """LeaveStatus should correctly store an optional remaining_balance value."""
-    status = LeaveStatus(leave_id="L123", status="APPROVED", remaining_balance=12)
-    assert status.leave_id == "L123"
-    assert status.status == "APPROVED"
-    assert status.remaining_balance == 12
-
-def test_leave_status_without_remaining_balance():
-    """When remaining_balance is omitted it should be None (the default)."""
-    status = LeaveStatus(leave_id="L124", status="PENDING")
-    assert status.leave_id == "L124"
-    assert status.status == "PENDING"
-    assert status.remaining_balance is None
-
-# ---------------------------------------------------------------------------
-# Tests for the composite LeaveDetailResponse model
-# ---------------------------------------------------------------------------
-def test_leave_detail_response_composition(sample_leave_request, default_employee_balance):
-    """LeaveDetailResponse must correctly embed LeaveRequest, LeaveStatus, and EmployeeLeaveBalance."""
-    status = LeaveStatus(leave_id="L125", status="APPROVED", remaining_balance=18)
-    response = LeaveDetailResponse(
-        leave=sample_leave_request,
-        status=status,
-        balance=default_employee_balance,
+def test_parse_date_helper():
+    """_parse_date should correctly convert an ISO string to a datetime object."""
+    lr = LeaveRequest(
+        employee_name="A",
+        leave_type="sick",
+        start_date="2023-01-01",
+        end_date="2023-01-02",
+        reason="Flu",
     )
+    dt = lr._parse_date("2023-01-15")
+    assert isinstance(dt, datetime)
+    assert dt.year == 2023 and dt.month == 1 and dt.day == 15
 
-    # Access the nested objects directly
-    assert response.leave == sample_leave_request
-    assert response.status == status
-    assert response.balance == default_employee_balance
+def test_duration_property(sample_leave):
+    """duration must count both start and end dates inclusive."""
+    assert sample_leave.duration == 5  # Sep 1‑5 inclusive
 
-    # The dict representation should contain the nested structures as dicts
-    response_dict = response.model_dump()
-    assert isinstance(response_dict["leave"], dict)
-    assert isinstance(response_dict["status"], dict)
-    assert isinstance(response_dict["balance"], dict)
-    assert response_dict["balance"]["annual_balance"] == 20
+def test_approve_reduces_balance(sample_leave):
+    """Approving a leave deducts the correct number of days from balance."""
+    initial_balance = sample_leave.balance
+    required = sample_leave.duration
+    sample_leave.approve()
+    assert sample_leave.balance == initial_balance - required
 
-# ---------------------------------------------------------------------------
-# Edge‑case tests for balance handling (no validation currently in the model)
-# ---------------------------------------------------------------------------
-def test_employee_leave_balance_edge_cases():
-    """Zero and negative balances are technically allowed because the model does not enforce constraints.
-    The test ensures the model accepts these values – business‑logic validation would be elsewhere.
-    """
-    zero_balance = EmployeeLeaveBalance(employee_name="Zero Balance", annual_balance=0)
-    negative_balance = EmployeeLeaveBalance(employee_name="Negative Balance", annual_balance=-5)
+def test_approve_raises_when_insufficient_balance():
+    """A ValueError is raised if the leave would make the balance negative."""
+    lr = LeaveRequest(
+        employee_name="B",
+        leave_type="annual",
+        start_date="2023-12-20",
+        end_date="2024-01-10",
+        reason="Long vacation",
+        balance=10,  # deliberately low
+    )
+    # duration is 22 days (including both ends)
+    assert lr.duration == 22
+    with pytest.raises(ValueError) as exc:
+        lr.approve()
+    assert "Insufficient leave balance" in str(exc.value)
 
-    assert zero_balance.annual_balance == 0
-    assert negative_balance.annual_balance == -5
-
-    # Ensure that creating a LeaveStatus with a matching remaining_balance works as expected
-    status_zero = LeaveStatus(leave_id="L126", status="REJECTED", remaining_balance=0)
-    status_negative = LeaveStatus(leave_id="L127", status="REJECTED", remaining_balance=-1)
-    assert status_zero.remaining_balance == 0
-    assert status_negative.remaining_balance == -1
+def test_end_date_before_start_date_raises():
+    """The validator should reject a request where end_date < start_date."""
+    with pytest.raises(ValueError) as exc:
+        LeaveRequest(
+            employee_name="C",
+            leave_type="casual",
+            start_date="2023-05-10",
+            end_date="2023-05-05",
+            reason="Wrong dates",
+        )
+    assert "end_date cannot be before start_date" in str(exc.value)
